@@ -19,6 +19,18 @@ BACKMATTER_RE = re.compile(
 )
 
 
+def clean_title(raw: str) -> str:
+    """
+    Normalize a bookmark title. Some PDFs (e.g. Cengage ebooks) store titles with
+    malformed UTF-8 padding that PyMuPDF decodes as lone surrogates (\\udcc0\\udc80...).
+    Those cannot be re-encoded when writing a new outline, so strip them along with
+    control characters and collapse whitespace.
+    """
+    cleaned = re.sub(r"[\ud800-\udfff]", "", raw)
+    cleaned = re.sub(r"[\x00-\x1f\x7f]", " ", cleaned)
+    return " ".join(cleaned.split())
+
+
 def sanitize_filename(name: str) -> str:
     """Remove characters that are invalid in Windows, macOS, and Linux filenames."""
     cleaned = re.sub(r"[:/\\]+", " - ", name)
@@ -75,14 +87,14 @@ def parse_chapters(doc: fitz.Document, smart_chapters: bool = False) -> list[dic
         if start_page < 1 or start_page > total_pages:
             continue
 
-        title = " ".join(raw_title.split())
+        title = clean_title(raw_title)
         page_idx = start_page - 1
 
         # If a "Part" bookmark is immediately followed by a "X.1" subsection (like Part One -> 2.1),
         # check if the page actually starts a Chapter whose bookmark was omitted!
         recovered_chapter = None
         if smart_chapters and PART_RE.match(title) and i + 1 < len(toc):
-            next_title = " ".join(toc[i + 1][1].split())
+            next_title = clean_title(toc[i + 1][1])
             if SUBSECTION_RE.match(next_title):
                 detected = detect_chapter_title_on_page(doc, page_idx)
                 if detected:
@@ -161,7 +173,7 @@ def extract_chapter(
     sub_toc = []
     for idx, (lvl, raw_title, page) in enumerate(full_toc):
         if (start_p + 1) <= page <= (end_p + 1):
-            clean_t = " ".join(raw_title.split())
+            clean_t = clean_title(raw_title)
             # Put the main chapter/part heading at level 1, and X.Y subsections at level 2
             sub_lvl = 2 if SUBSECTION_RE.match(clean_t) else 1
             sub_toc.append([sub_lvl, clean_t, page - start_p])
