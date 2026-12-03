@@ -10,7 +10,7 @@ It is natively built to be fully compatible with automated AI agents, CI/CD pipe
 
 ### Requirements
 
-- Python 3.10 or higher
+- Python 3.9 or higher
 - [uv](https://github.com/astral-sh/uv) (recommended) or standard `pip`
 
 ### Installing with `uv` (Recommended)
