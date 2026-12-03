@@ -51,9 +51,17 @@ def test_extract_with_nul_padded_bookmark_titles(tmp_path):
     out_dir.mkdir()
     out = fitz.open(extract_chapter(src, chapters[0], full_toc, out_dir))
     assert len(out) == 3
-    assert [title for _, title, _ in out.get_toc()] == [
-        "Chapter 1: Introduction",
-        "Exercises",
-        "Summary",
+    assert out.get_toc() == [
+        [1, "Chapter 1: Introduction", 1],
+        [2, "Exercises", 2],
+        [2, "Summary", 3],
     ]
 
+
+def test_unnumbered_subsections_keep_their_nesting(tmp_path):
+    src = fitz.open(_make_book(tmp_path, nul_padded_subsections=False))
+    chapters = parse_chapters(src, smart_chapters=True)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    out = fitz.open(extract_chapter(src, chapters[1], src.get_toc(), out_dir))
+    assert out.get_toc() == [[1, "Chapter 2: Loops", 1], [2, "Projects", 2]]

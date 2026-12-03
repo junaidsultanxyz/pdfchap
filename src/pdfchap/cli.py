@@ -170,17 +170,29 @@ def extract_chapter(
     new_doc.insert_pdf(doc, from_page=start_p, to_page=end_p)
 
     # Include all bookmarks that fall within this chapter's page range
+    toc_index = chapter.get("toc_index")
+    base_lvl = (
+        full_toc[toc_index][0]
+        if toc_index is not None and 0 <= toc_index < len(full_toc)
+        else 1
+    )
+
     sub_toc = []
     for idx, (lvl, raw_title, page) in enumerate(full_toc):
         if (start_p + 1) <= page <= (end_p + 1):
-            clean_t = clean_title(raw_title)
-            # Put the main chapter/part heading at level 1, and X.Y subsections at level 2
-            sub_lvl = 2 if SUBSECTION_RE.match(clean_t) else 1
+            clean_t = clean_title(raw_title) or "Untitled"
+            # Keep the original nesting relative to the chapter's own bookmark level
+            sub_lvl = max(1, lvl - base_lvl + 1)
+            # Flat outlines put "X.Y" subsections at the chapter's level: nest them under it
+            if sub_lvl == 1 and SUBSECTION_RE.match(clean_t):
+                sub_lvl = 2
             sub_toc.append([sub_lvl, clean_t, page - start_p])
 
     if sub_toc:
-        # Ensure first bookmark in TOC is level 1 (required by PyMuPDF)
+        # PyMuPDF requires the first entry at level 1 and no level jumps > 1
         sub_toc[0][0] = 1
+        for i in range(1, len(sub_toc)):
+            sub_toc[i][0] = min(sub_toc[i][0], sub_toc[i - 1][0] + 1)
         new_doc.set_toc(sub_toc)
 
     safe_title = sanitize_filename(chapter["title"])
