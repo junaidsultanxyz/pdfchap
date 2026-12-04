@@ -19,6 +19,18 @@ BACKMATTER_RE = re.compile(
 )
 
 
+def clean_title(raw: str) -> str:
+    """
+    Normalize a bookmark title. Some PDFs (e.g. Cengage ebooks) store titles with
+    malformed UTF-8 padding that PyMuPDF decodes as lone surrogates (\\udcc0\\udc80...).
+    Those cannot be re-encoded when writing a new outline, so strip them along with
+    control characters and collapse whitespace.
+    """
+    cleaned = re.sub(r"[\ud800-\udfff]", "", raw)
+    cleaned = re.sub(r"[\x00-\x1f\x7f]", " ", cleaned)
+    return " ".join(cleaned.split())
+
+
 def sanitize_filename(name: str) -> str:
     """Remove characters that are invalid in Windows, macOS, and Linux filenames."""
     cleaned = re.sub(r"[:/\\]+", " - ", name)
@@ -75,14 +87,14 @@ def parse_chapters(doc: fitz.Document, smart_chapters: bool = False) -> list[dic
         if start_page < 1 or start_page > total_pages:
             continue
 
-        title = " ".join(raw_title.split())
+        title = clean_title(raw_title)
         page_idx = start_page - 1
 
         # If a "Part" bookmark is immediately followed by a "X.1" subsection (like Part One -> 2.1),
         # check if the page actually starts a Chapter whose bookmark was omitted!
         recovered_chapter = None
         if smart_chapters and PART_RE.match(title) and i + 1 < len(toc):
-            next_title = " ".join(toc[i + 1][1].split())
+            next_title = clean_title(toc[i + 1][1])
             if SUBSECTION_RE.match(next_title):
                 detected = detect_chapter_title_on_page(doc, page_idx)
                 if detected:
@@ -158,17 +170,29 @@ def extract_chapter(
     new_doc.insert_pdf(doc, from_page=start_p, to_page=end_p)
 
     # Include all bookmarks that fall within this chapter's page range
+    toc_index = chapter.get("toc_index")
+    base_lvl = (
+        full_toc[toc_index][0]
+        if toc_index is not None and 0 <= toc_index < len(full_toc)
+        else 1
+    )
+
     sub_toc = []
     for idx, (lvl, raw_title, page) in enumerate(full_toc):
         if (start_p + 1) <= page <= (end_p + 1):
-            clean_t = " ".join(raw_title.split())
-            # Put the main chapter/part heading at level 1, and X.Y subsections at level 2
-            sub_lvl = 2 if SUBSECTION_RE.match(clean_t) else 1
+            clean_t = clean_title(raw_title) or "Untitled"
+            # Keep the original nesting relative to the chapter's own bookmark level
+            sub_lvl = max(1, lvl - base_lvl + 1)
+            # Flat outlines put "X.Y" subsections at the chapter's level: nest them under it
+            if sub_lvl == 1 and SUBSECTION_RE.match(clean_t):
+                sub_lvl = 2
             sub_toc.append([sub_lvl, clean_t, page - start_p])
 
     if sub_toc:
-        # Ensure first bookmark in TOC is level 1 (required by PyMuPDF)
+        # PyMuPDF requires the first entry at level 1 and no level jumps > 1
         sub_toc[0][0] = 1
+        for i in range(1, len(sub_toc)):
+            sub_toc[i][0] = min(sub_toc[i][0], sub_toc[i - 1][0] + 1)
         new_doc.set_toc(sub_toc)
 
     safe_title = sanitize_filename(chapter["title"])
